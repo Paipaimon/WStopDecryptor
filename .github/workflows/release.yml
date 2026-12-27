@@ -1,0 +1,61 @@
+name: Build & Release WStopDecryptor
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.2.0)'
+        required: true
+        default: 'v1.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build WStopDecryptor.exe
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\build.ps1 -OutFile .\WStopDecryptor.exe
+          .\WStopDecryptor.exe --help | Out-Host
+
+      - name: Generate SHA256SUMS.txt
+        shell: powershell
+        run: |
+          $hash = (Get-FileHash .\WStopDecryptor.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  WStopDecryptor.exe" | Out-File -FilePath .\SHA256SUMS.txt -Encoding ascii -NoNewline
+          Get-Content .\SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
+          $notes = @"
+          ## WStopDecryptor $tag
+
+          Standalone Windows GUI + CLI decryptor for **WStop (`.wstop`)** ransomware (English & 简体中文).
+
+          ### Highlights / 更新亮点
+          - **Bilingual UI & CLI** (`English` / `简体中文`, auto-detects OS language + live toggle + `--lang en|zh`).
+          - **Known-Plaintext Keystream Extractor** (`.wstop` + original file -> `.wstpk`, up to 2 MB full recovery).
+          - **Auto 64 KB Keystream Recovery** from encrypted Minecraft `.mca.*.wstop` folders (no plaintext backup needed).
+          - **>4 GB Streaming Decryption**, **Windows Long-Path (>260 chars)** support, `--copy-plain` & `--skip-existing` incremental mode.
+          - Zero external dependencies (~44 KB single `.exe`, built directly on `windows-latest` from source).
+
+          ### Verification / 校验
+          Verify `WStopDecryptor.exe` against the attached `SHA256SUMS.txt`.
+          "@
+          $notes | Out-File -FilePath .\release_notes.md -Encoding utf8
+          gh release create $tag .\WStopDecryptor.exe .\SHA256SUMS.txt `
+            --title "WStopDecryptor $tag" `
+            --notes-file .\release_notes.md
